@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from app.core.errors import ErrorDominio
+from app.core.logging import request_id_actual
 
 _HTTP = {
     404: ("no_encontrado", "Recurso no encontrado"),
@@ -21,7 +22,7 @@ def _respuesta(
     headers: Mapping[str, str] | None = None,
     **extra: Any,
 ) -> JSONResponse:
-    cuerpo = {"code": code, "message": message, "request_id": None, **extra}
+    cuerpo = {"code": code, "message": message, "request_id": request_id_actual.get(), **extra}
     return JSONResponse(cuerpo, status_code=status, headers=headers)
 
 
@@ -39,7 +40,7 @@ async def _validacion(_: Request, exc: RequestValidationError) -> JSONResponse:
     return _respuesta(422, "validacion", "Datos no válidos", fields=fields)
 
 
-async def _inesperado(_: Request, __: Exception) -> JSONResponse:
+def respuesta_interna() -> JSONResponse:
     return _respuesta(500, "error_interno", "Error interno del servidor")
 
 
@@ -47,4 +48,3 @@ def registrar_errores(app: FastAPI) -> None:
     app.exception_handler(ErrorDominio)(_dominio)
     app.exception_handler(HTTPException)(_http)
     app.exception_handler(RequestValidationError)(_validacion)
-    app.exception_handler(Exception)(_inesperado)
