@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
@@ -18,7 +18,4 @@ async def listar(session: SessionDep) -> list[OracionOut]:
 
 @router.get("/{slug}", response_model=OracionOut)
 async def obtener(slug: str, session: SessionDep) -> OracionOut:
-    try:
-        return OracionOut.model_validate(await service.obtener(session, slug))
-    except service.OracionNoEncontrada:
-        raise HTTPException(status_code=404, detail="Oración no encontrada") from None
+    return OracionOut.model_validate(await service.obtener(session, slug))

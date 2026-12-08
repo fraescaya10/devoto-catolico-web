@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.errores import registrar_errores
 from app.core.config import Settings, settings
 from app.db.session import Base, engine
 from app.modules.oraciones import models as _models  # noqa: F401  (registra tablas)
@@ -31,6 +32,7 @@ def create_app(config: Settings) -> FastAPI:
         redoc_url=None if produccion else "/redoc",
         openapi_url=None if produccion else "/openapi.json",
     )
+    registrar_errores(app)
     app.include_router(oraciones_router, prefix="/api/v1")
     app.get("/health")(health)
     return app

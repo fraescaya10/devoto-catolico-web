@@ -45,7 +45,7 @@ layers = ["app.modules.oraciones.router","app.modules.oraciones.service","app.mo
 [[tool.importlinter.contracts]]
 name = "Servicio sin framework HTTP"
 type = "forbidden"
-source_modules = ["app.modules.oraciones.service","app.modules.oraciones.repository","app.modules.oraciones.models"]
+source_modules = ["app.modules.oraciones.service","app.modules.oraciones.repository","app.modules.oraciones.models","app.core.errors"]
 forbidden_modules = ["fastapi"]
 
 [dependency-groups]
