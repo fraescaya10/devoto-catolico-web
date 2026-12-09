@@ -63,6 +63,8 @@ cd frontend && npm run dev
 
 El hook `pre-commit` ejecuta `make check`. La CI (`.github/workflows/ci.yml`) es la fuente de verdad.
 
+Ramas y mensajes de commit: ver [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## Notas
 
 - Los tests del backend usan SQLite en memoria; lo específico de PostgreSQL (`unaccent`, `pg_trgm`) requiere pruebas contra la base de `compose.yaml`.
