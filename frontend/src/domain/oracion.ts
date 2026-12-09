@@ -8,6 +8,8 @@ export const oracionSchema = z.object({
 
 export type Oracion = z.infer<typeof oracionSchema>;
 
+export const oracionesSchema = z.array(oracionSchema);
+
 export function parseOraciones(data: unknown): Oracion[] {
-  return z.array(oracionSchema).parse(data);
+  return oracionesSchema.parse(data);
 }
