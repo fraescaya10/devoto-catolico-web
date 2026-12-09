@@ -3,6 +3,7 @@ import type { z } from "zod";
 import { errorApiSchema } from "@/domain/api";
 
 const API_URL = process.env.API_URL ?? "http://127.0.0.1:8000";
+const TIMEOUT_MS = 5000;
 
 export class ApiError extends Error {
   override readonly name = "ApiError";
@@ -28,26 +29,31 @@ async function errorDeRespuesta(res: Response): Promise<ApiError> {
   return new ApiError(res.status, code, message, request_id ?? cabecera);
 }
 
+function errorDeRed(cause: unknown): ApiError {
+  return new ApiError(0, "red", "No se pudo conectar con la API", undefined, { cause });
+}
+
+function respuestaInvalida(res: Response, cause: unknown): ApiError {
+  const requestId = res.headers.get("X-Request-ID") ?? undefined;
+  const mensaje = "Respuesta inesperada de la API";
+  return new ApiError(res.status, "respuesta_invalida", mensaje, requestId, { cause });
+}
+
 export async function apiGet<T>(
   path: string,
   schema: z.ZodType<T>,
   init?: RequestInit,
 ): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, init).catch((cause: unknown) => {
-    throw new ApiError(0, "red", "No se pudo conectar con la API", undefined, { cause });
+  const signal = init?.signal ?? AbortSignal.timeout(TIMEOUT_MS);
+  const res = await fetch(`${API_URL}${path}`, { ...init, signal }).catch((cause: unknown) => {
+    throw errorDeRed(cause);
   });
   if (!res.ok) throw await errorDeRespuesta(res);
 
-  const cuerpo = schema.safeParse(await res.json().catch(() => undefined));
+  const json: unknown = await res.json().catch((cause: unknown) => {
+    throw cause instanceof SyntaxError ? respuestaInvalida(res, cause) : errorDeRed(cause);
+  });
+  const cuerpo = schema.safeParse(json);
   if (cuerpo.success) return cuerpo.data;
-  const requestId = res.headers.get("X-Request-ID") ?? undefined;
-  throw new ApiError(
-    res.status,
-    "respuesta_invalida",
-    "Respuesta inesperada de la API",
-    requestId,
-    {
-      cause: cuerpo.error,
-    },
-  );
+  throw respuestaInvalida(res, cuerpo.error);
 }

@@ -26,7 +26,17 @@ describe("apiGet", () => {
   it("devuelve el cuerpo validado", async () => {
     const fetchMock = stubFetch(JSON.stringify({ slug: "padre-nuestro" }));
     await expect(apiGet("/x", schema)).resolves.toEqual({ slug: "padre-nuestro" });
-    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/x", undefined);
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/x", {
+      signal: expect.any(AbortSignal) as AbortSignal,
+    });
+  });
+
+  it("lanza code red si se corta la lectura del cuerpo", async () => {
+    const cause = new TypeError("terminated");
+    const res = new Response("{}");
+    vi.spyOn(res, "json").mockRejectedValue(cause);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(res));
+    expect(await fallo()).toMatchObject({ status: 0, code: "red", cause });
   });
 
   it("lanza ApiError con code, message y requestId del backend", async () => {
@@ -68,6 +78,7 @@ describe("fetchOraciones", () => {
     await expect(fetchOraciones()).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/api/v1/public/oraciones", {
       next: { revalidate: 60 },
+      signal: expect.any(AbortSignal) as AbortSignal,
     });
 
     stubFetch("", { status: 503 });
