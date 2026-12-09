@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import axe from "axe-core";
+import { startTransition, use, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import ErrorState from "@/app/oraciones/error";
@@ -35,17 +36,31 @@ describe("OracionesLista", () => {
 });
 
 describe("ErrorState", () => {
-  it("el error ofrece Reintentar que llama a reset", () => {
-    const reset = vi.fn();
-    render(<ErrorState error={new Error("fallo")} reset={reset} />);
-    const boton = screen.getByRole("button", { name: "Reintentar" });
-    expect(boton).toHaveAttribute("data-slot", "button");
+  it("el error ofrece Reintentar que llama a retry y se deshabilita mientras reintenta", async () => {
+    const retry = vi.fn();
+    const pendiente = new Promise<never>(() => {});
+    function Arnes() {
+      const [espera, setEspera] = useState<Promise<never> | null>(null);
+      if (espera) use(espera);
+      const reintentar = () => {
+        retry();
+        startTransition(() => setEspera(pendiente));
+      };
+      return <ErrorState error={new Error("fallo")} retry={reintentar} />;
+    }
+    render(<Arnes />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    });
+    const boton = screen.getByRole("button", { name: "Reintentando…" });
+    expect(boton).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(boton);
-    expect(reset).toHaveBeenCalledTimes(1);
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it("el error no tiene violaciones WCAG A/AA", async () => {
-    const { container } = render(<ErrorState error={new Error("fallo")} reset={vi.fn()} />);
+    const { container } = render(<ErrorState error={new Error("fallo")} retry={vi.fn()} />);
     expect(await violations(container)).toEqual([]);
   });
 });
