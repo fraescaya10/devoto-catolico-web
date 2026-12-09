@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { apiGet, ApiError } from "@/lib/api";
+import { fetchOraciones } from "@/lib/oraciones";
 
 const schema = z.object({ slug: z.string() });
 
@@ -58,5 +59,18 @@ describe("apiGet", () => {
   it("lanza respuesta_invalida si el schema no cumple", async () => {
     stubFetch(JSON.stringify({ slug: 1 }));
     expect(await fallo()).toMatchObject({ status: 200, code: "respuesta_invalida" });
+  });
+});
+
+describe("fetchOraciones", () => {
+  it("pide la ruta pública con revalidate 60", async () => {
+    const fetchMock = stubFetch("[]");
+    await expect(fetchOraciones()).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/api/v1/public/oraciones", {
+      next: { revalidate: 60 },
+    });
+
+    stubFetch("", { status: 503 });
+    await expect(fetchOraciones()).rejects.toBeInstanceOf(ApiError);
   });
 });

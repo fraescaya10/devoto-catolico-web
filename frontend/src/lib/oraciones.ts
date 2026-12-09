@@ -1,9 +1,8 @@
-import { parseOraciones, type Oracion } from "@/domain/oracion";
+import { z } from "zod";
 
-const API_URL = process.env.API_URL ?? "http://127.0.0.1:8000";
+import { oracionSchema, type Oracion } from "@/domain/oracion";
+import { apiGet } from "@/lib/api";
 
-export async function fetchOraciones(): Promise<Oracion[]> {
-  const res = await fetch(`${API_URL}/api/v1/public/oraciones`, { next: { revalidate: 60 } });
-  if (!res.ok) throw new Error(`API respondió ${res.status}`);
-  return parseOraciones(await res.json());
+export function fetchOraciones(): Promise<Oracion[]> {
+  return apiGet("/api/v1/public/oraciones", z.array(oracionSchema), { next: { revalidate: 60 } });
 }
