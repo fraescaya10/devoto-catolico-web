@@ -1,7 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import axe from "axe-core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import ErrorState from "@/app/oraciones/error";
 import { OracionesLista } from "@/components/Oraciones/OracionesLista";
 import { parseOraciones } from "@/domain/oracion";
 
@@ -30,5 +31,21 @@ describe("OracionesLista", () => {
 
   it("rechaza datos con forma inválida", () => {
     expect(() => parseOraciones([{ slug: 1 }])).toThrow();
+  });
+});
+
+describe("ErrorState", () => {
+  it("el error ofrece Reintentar que llama a reset", () => {
+    const reset = vi.fn();
+    render(<ErrorState error={new Error("fallo")} reset={reset} />);
+    const boton = screen.getByRole("button", { name: "Reintentar" });
+    expect(boton).toHaveAttribute("data-slot", "button");
+    fireEvent.click(boton);
+    expect(reset).toHaveBeenCalledTimes(1);
+  });
+
+  it("el error no tiene violaciones WCAG A/AA", async () => {
+    const { container } = render(<ErrorState error={new Error("fallo")} reset={vi.fn()} />);
+    expect(await violations(container)).toEqual([]);
   });
 });
