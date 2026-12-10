@@ -95,7 +95,7 @@ Este documento reúne la arquitectura y el modelo de datos. Documento complement
 | Diferencias de texto | `difflib` (Python) en el backend, renderizado en el panel |
 | Tests | pytest + httpx, Vitest + Testing Library, Playwright |
 | Calidad | Ruff, mypy, ESLint, Prettier, pre-commit |
-| Infra | Supabase (Postgres y Auth), Docker Compose, proxy inverso (Caddy/Nginx), GitHub Actions |
+| Infra | Supabase (Postgres y Auth), Vercel (frontend), Render (API en contenedor), Cloudflare (DNS), Docker Compose en desarrollo, GitHub Actions |
 
 ---
 
@@ -587,7 +587,7 @@ Horas para una sola persona con experiencia en el stack. Incluyen pruebas básic
 |---|---|---|
 | E9-T1 | E2E de flujos críticos: registro → crear → solicitar → aprobar → compartir; buscar y rezar | 6-8 |
 | E9-T2 | Accesibilidad y rendimiento (Lighthouse, teclado, lector de pantalla) | 3-4 |
-| E9-T3 | Despliegue de producción del frontend y la API (alojamiento según la sección 12), HTTPS, secretos y proyecto de Supabase de producción | 3-4 |
+| E9-T3 | Producción definitiva: dominio y DNS, API en instancia de pago, Supabase en plan de pago, secretos y retiro del `noindex` (el despliegue temprano en Vercel y Render ya existe desde E1) | 3-4 |
 | E9-T4 | Correo en producción: dominio, SPF/DKIM/DMARC, SMTP conectado a Supabase Auth y a la API, prueba de entregabilidad | 2-3 |
 | E9-T5 | Backups: los del plan de Supabase más un `pg_dump` externo, con prueba de restauración | 2-3 |
 | E9-T6 | Términos de uso y política de privacidad (redacción; conviene validarlos con un abogado) | 1-2 |
@@ -713,8 +713,11 @@ Prioridad de cobertura: que nunca se exponga una versión no aprobada, la autori
 ## 12. Despliegue y operación
 
 - **Base de datos y Auth:** un proyecto de Supabase. En producción va en plan de pago: el gratuito pausa los proyectos con poca actividad durante una semana.
-- **Frontend y API (MVP):** opción base, un servidor con Docker Compose (frontend, backend, proxy con HTTPS) y un proveedor de correo externo. Kubernetes sería sobreingeniería ahora.
-- **Alojamiento por decidir en E9:** Cloudflare Pages queda descartado para el frontend, porque con Next.js solo admite export estático y el sitio público usa SSR/ISR. La vía de Cloudflare sería Workers, que exige una prueba de compatibilidad con la versión de Next.js en uso; la API en Python necesitaría además su propio alojamiento.
+- **Frontend:** Vercel, que ejecuta Next.js de forma nativa (SSR/ISR) y despliega en cada push. El plan gratuito alcanza antes del lanzamiento; sus condiciones de uso se revisan al lanzar.
+- **API:** Render, como servicio web construido desde `backend/Dockerfile`. Antes del lanzamiento va en la instancia gratuita, que se duerme tras 15 minutos sin tráfico (la primera petición tarda); al lanzar pasa a una instancia de pago siempre encendida.
+- **Despliegue temprano:** se despliega desde que exista Alembic (E1 Fase 1), con la indexación bloqueada (`noindex`) hasta el lanzamiento. Las migraciones corren antes de arrancar la API en cada despliegue.
+- **Dominio:** Cloudflare como DNS; Turnstile como captcha.
+- **Alternativas descartadas:** Cloudflare Pages (con Next.js solo admite export estático), Cloudflare Workers (el frontend exigiría el adaptador vinext y la API no corre como Python Worker porque usa SQLAlchemy async) y un servidor propio con Docker Compose (más operación para una sola persona). Como la API es un contenedor, cambiar de proveedor es un cambio menor.
 - **Desarrollo local:** Postgres 16 y Mailpit de Compose. Cómo se ejecuta Supabase Auth en local (su CLI o un proyecto de desarrollo en la nube) se decide al empezar E2.
 - **Backups:** los del plan de Supabase más un `pg_dump` periódico a almacenamiento externo, con una restauración de prueba documentada.
 - **Observabilidad mínima:** logs estructurados, `/health`, alertas de caída y de rebote de correos; Sentry o equivalente si el presupuesto lo permite.
