@@ -56,7 +56,7 @@ Son exportaciones del lienzo de Claude Design en su formato propio. **No son có
 
 ## 3. Reglas de implementación
 
-1. **Stack:** Next.js (App Router) + TypeScript + Tailwind + shadcn/ui en el frontend; FastAPI + PostgreSQL en el backend (ver `arquitectura.md`).
+1. **Stack:** Next.js (App Router) + TypeScript + Tailwind + shadcn/ui en el frontend; FastAPI + PostgreSQL en el backend; cuentas e inicio de sesión con Supabase Auth (ver `arquitectura.md`).
 2. **Tokens:** genera `globals.css` y `tailwind.config.ts` desde `tokens.json` (la sección 12 de `sistema-diseno.md` tiene el resultado esperado). **Ningún hexadecimal** en los componentes.
 3. **Componentes:** usa los nombres de la sección 8 de `sistema-diseno.md` (`StatusBadge`, `SequenceBuilder`, `RequestPublishPanel`, etc.). Los compartidos (`PublicHeader`, `PanelNav`, `PanelLayout`) se construyen primero.
 4. **Estados de contenido:** los colores y etiquetas salen de un único mapa (`statusStyles`) alimentado por `tokens.json`. El estado mostrado viene calculado del backend; la interfaz no lo deriva.
@@ -135,5 +135,9 @@ Estas pantallas faltan. Si una tarea las necesita, **pregunta antes** o implemen
 4. Términos de uso y política de privacidad (el texto legal lo provee la persona).
 5. Estados de carga (skeletons) y de error con reintento.
 6. Búsqueda sin resultados para un texto.
+7. Botón "Continuar con Google" en `/ingresar` y `/registro` (arquitectura 2.1: Supabase Auth).
+8. Primer ingreso: aceptar los términos y elegir el nombre visible (necesario para quien entra con Google, que no pasa por el formulario de registro).
+
+**Cambio respecto a las pantallas (arquitectura 2.1):** nadie ingresa sin confirmar el correo, así que el aviso "Reenviar verificación" de `screens/panel/inicio.html` ya no aplica en el panel; el reenvío vive en el estado "Revisa tu correo" de `/registro`.
 
 **Decisiones abiertas** (no las tomes tú): nombre y logotipo (hoy `[Nombre]`), paleta final de marca, uso de imágenes de santos y la traducción bíblica de la Fase 3.

@@ -1,10 +1,12 @@
 # Arquitectura y modelo de datos — App de oraciones, novenas y rosarios (CMS católico)
 
-Versión del documento: 2.0 · Estado: borrador para validar
+Versión del documento: 2.1 · Estado: borrador para validar
 
 Este documento reúne la arquitectura y el modelo de datos. Documento complementario: `sistema-diseno.md` (UI).
 
 **Cambios de la versión 2.0:** registro abierto; cada persona tiene un espacio privado y solicita publicar. Un revisor aprueba lo que llega al buscador y a los enlaces compartidos. Todo el contenido publicable (oraciones, secuencias y novenas) pasa por el mismo flujo con versionado, y se suman herramientas para que la moderación escale.
+
+**Cambios de la versión 2.1:** la autenticación se delega a Supabase Auth (correo + contraseña y Google) y PostgreSQL se aloja en Supabase. FastAPI se mantiene como único lugar de las reglas de negocio y valida el JWT de Supabase. Desaparecen las tablas `token_usuario` y `sesion` y los endpoints `/auth/*`; el epic E2 se reduce (ADR-7, ADR-12, ADR-14; secciones 3, 4, 5.3, 6.2, 8, 9, 10 y 12).
 
 ---
 
@@ -35,7 +37,7 @@ Este documento reúne la arquitectura y el modelo de datos. Documento complement
 
 ### Dentro del MVP (Fases 0 y 1)
 - Búsqueda pública y lectura de oraciones, secuencias y novenas publicadas.
-- Registro abierto con verificación de correo, login y recuperación de contraseña.
+- Registro abierto con correo y contraseña o con Google (Supabase Auth), verificación de correo y recuperación de contraseña.
 - Espacio privado por usuario: crear y editar oraciones, secuencias y novenas.
 - Solicitud de publicación con requisitos, límites y detección de duplicados.
 - Revisión con motivos predefinidos, vista de diferencias entre versiones y versionado.
@@ -51,7 +53,7 @@ Este documento reúne la arquitectura y el modelo de datos. Documento complement
 - Dashboards de métricas (Fase 5).
 - Chatbot con RAG y pre-revisión con IA (Fase 6).
 
-> Nota honesta: el registro abierto convierte el MVP en un producto con contenido de usuarios. Eso suma autenticación completa, versionado y moderación, y es la razón principal de que el MVP pase de unas 145-195 h a unas 200-275 h.
+> Nota honesta: el registro abierto convierte el MVP en un producto con contenido de usuarios. Eso suma cuentas, versionado y moderación, y es la razón principal de que el MVP pase de unas 145-195 h a unas 195-265 h (con la autenticación ya delegada a Supabase Auth).
 
 ---
 
@@ -65,15 +67,16 @@ Este documento reúne la arquitectura y el modelo de datos. Documento complement
 | ADR-4 | Next.js App Router: SSR/ISR para lo público, CSR para el panel | SEO en contenido público; el panel no lo necesita | Dos modos de render en una app |
 | ADR-5 | API separada en `/public`, `/me` (usuario) y `/moderacion` (revisor/admin) | Permisos y cache distintos por superficie | Algo de duplicación de DTOs |
 | ADR-6 | Rol único por usuario: `usuario` (por defecto), `revisor`, `admin` | 3 roles fijos; YAGNI sobre RBAC granular | Migrar a tabla de roles si aparece el caso |
-| ADR-7 | JWT corto + refresh en cookie httpOnly con rotación | Evita tokens en localStorage | Manejo de refresh en el cliente |
+| ADR-7 | Autenticación delegada a Supabase Auth (correo + contraseña y Google); FastAPI valida el JWT con las claves públicas del proyecto (JWKS) | No escribir ni mantener código de contraseñas, tokens y sesiones; ingreso con Google sin trabajo propio | Dependencia de un tercero; los datos de cuenta viven en Supabase |
 | ADR-8 | Revalidación on-demand (ISR) al aprobar | Lectura pública rápida sin consultar la BD en cada visita | Endpoint de revalidación protegido |
 | ADR-9 | Sin LangChain/LlamaIndex para el RAG | KISS: pgvector + llamada directa al LLM | Más código propio si el flujo se complica |
 | ADR-10 | **Versionado:** los datos tipados viven por versión (`contenido_version` + tablas hijas por versión) | Editar algo publicado no cambia lo visible hasta que se aprueba; evita "aprobar y cambiar" | Más tablas y consultas más elaboradas |
 | ADR-11 | **Todo lo publicable es `contenido`:** oración, secuencia y novena son tipos | Un solo flujo de publicación, versionado y permisos (DRY) | Las secuencias y novenas también pasan por versionado |
-| ADR-12 | Correo transaccional mediante un proveedor externo (Amazon SES o cualquier SMTP) | La verificación y la recuperación son obligatorias con registro abierto | Configurar SPF/DKIM/DMARC y vigilar la entregabilidad |
+| ADR-12 | Correo transaccional mediante un proveedor SMTP externo (Amazon SES o cualquier SMTP), usado por Supabase Auth (verificación, recuperación) y por la API (aprobado, rechazado) | El correo integrado de Supabase está limitado a 2 correos por hora y no sirve para producción | Configurar SPF/DKIM/DMARC y vigilar la entregabilidad |
 | ADR-13 | La IA solo filtra y resume; nunca aprueba | Un error doctrinal publicado es el riesgo principal del producto | Siempre hace falta un revisor humano |
+| ADR-14 | Supabase aporta solo Auth y el PostgreSQL administrado; las reglas de negocio siguen en FastAPI (sin RLS como capa de permisos, sin lógica en PL/pgSQL, sin usar la API de datos de Supabase) | La invariante "nada sin aprobar se expone" queda en un solo lugar y se prueba con pytest | Dos servicios que operar (API y Supabase) |
 
-**Pendiente de validar por ti:** FastAPI vs Django. Con registro abierto, Django aporta aún más (auth, verificación y recuperación casi listos). Sigue siendo la opción más rápida para el MVP; esta arquitectura asume FastAPI.
+**FastAPI vs Django (resuelto):** FastAPI. La ventaja de Django era traer la autenticación casi lista; con Supabase Auth deja de pesar.
 
 ---
 
@@ -84,15 +87,15 @@ Este documento reúne la arquitectura y el modelo de datos. Documento complement
 | Frontend | Next.js (App Router), TypeScript, Tailwind CSS, shadcn/ui |
 | Estado/datos cliente | TanStack Query (panel), React Hook Form + Zod |
 | Backend | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2.x (async), Alembic |
-| Base de datos | PostgreSQL 16 (`unaccent`, `pg_trgm`; `pgvector` en Fase 6) |
-| Auth | JWT (access 15 min) + refresh httpOnly rotativo, argon2 |
-| Correo | Proveedor transaccional (SES o SMTP) con plantillas propias |
-| Anti-abuso | Captcha respetuoso con la privacidad (Cloudflare Turnstile o hCaptcha), rate limiting |
+| Base de datos | PostgreSQL (`unaccent`, `pg_trgm`, `citext`; `pgvector` en Fase 6): en Supabase en producción, Postgres 16 de Compose en desarrollo y tests |
+| Auth | Supabase Auth: correo + contraseña y Google; sesión en Next.js con `@supabase/ssr`; FastAPI valida el JWT (JWKS) |
+| Correo | Proveedor SMTP (SES u otro): Supabase Auth envía verificación y recuperación; la API envía aprobado y rechazado con plantillas propias |
+| Anti-abuso | Captcha (Cloudflare Turnstile o hCaptcha) en Supabase Auth y en los reportes; límites de Supabase Auth para las cuentas y rate limiting propio en la API |
 | Tareas en segundo plano | `BackgroundTasks` de FastAPI para correos; una cola real solo si el volumen lo exige |
 | Diferencias de texto | `difflib` (Python) en el backend, renderizado en el panel |
 | Tests | pytest + httpx, Vitest + Testing Library, Playwright |
 | Calidad | Ruff, mypy, ESLint, Prettier, pre-commit |
-| Infra | Docker Compose, proxy inverso (Caddy/Nginx), GitHub Actions |
+| Infra | Supabase (Postgres y Auth), Docker Compose, proxy inverso (Caddy/Nginx), GitHub Actions |
 
 ---
 
@@ -102,19 +105,22 @@ Este documento reúne la arquitectura y el modelo de datos. Documento complement
                     ┌───────────────────────────────┐
   Visitante ──────▶ │ Next.js público (SSR/ISR)     │──┐ /api/v1/public/*
                     └───────────────────────────────┘  │
-  Usuario ────────▶ ┌───────────────────────────────┐  │ /api/v1/auth/*
+  Usuario ────────▶ ┌───────────────────────────────┐  │
   Revisor/Admin     │ Next.js panel (CSR)           │──┤ /api/v1/me/*
-                    └───────────────────────────────┘  │ /api/v1/moderacion/*
-                                                       ▼
-                                          ┌───────────────────────┐     ┌──────────────┐
-                                          │ FastAPI (monolito     │────▶│ Proveedor de │
-                                          │ modular)              │     │ correo       │
-                                          └──────────┬────────────┘     └──────────────┘
-                                                     ▼
-                                          ┌───────────────────────┐
-                                          │ PostgreSQL            │
-                                          └───────────────────────┘
+                    └──────────────┬────────────────┘  │ /api/v1/moderacion/*
+                 registro, ingreso │                   │ (Authorization: Bearer <JWT>)
+                 Google, sesión    ▼                   ▼
+                    ┌──────────────────────┐   ┌───────────────────────┐     ┌──────────────┐
+                    │ Supabase Auth        │◀──│ FastAPI (monolito     │────▶│ Proveedor de │
+                    │ (emite el JWT)       │   │ modular)              │     │ correo       │
+                    └──────────────────────┘   └──────────┬────────────┘     └──────────────┘
+                              JWKS / API de administración ▼
+                                               ┌───────────────────────┐
+                                               │ PostgreSQL (Supabase) │
+                                               └───────────────────────┘
 ```
+
+El navegador habla con Supabase Auth solo para la cuenta (registro, ingreso, recuperación). Todo dato de la aplicación pasa por FastAPI, que valida el JWT en cada petición y aplica roles, estado y reglas.
 
 ### Capas del backend (por módulo)
 `router` (HTTP, delgado) → `service` (reglas de negocio) → `repository` (acceso a datos) → `models` (SQLAlchemy). Los `schemas` (Pydantic) son DTOs, nunca modelos de BD.
@@ -156,7 +162,8 @@ La aprobación es la misma en ambos casos. **Nada se comparte sin aprobación.**
 | Regla | Detalle |
 |---|---|
 | Edición | El autor edita siempre su última versión en borrador; si no existe, se crea una copia de la aprobada |
-| Correo sin verificar | Se puede ingresar y crear contenido privado; para solicitar publicación hace falta el correo verificado |
+| Correo sin verificar | No se puede ingresar hasta confirmar el correo (lo exige Supabase Auth); las cuentas de Google llegan verificadas. Todo usuario con sesión tiene el correo verificado |
+| Primer ingreso | Antes de usar el panel, la persona acepta los términos y elige su nombre visible; ahí se crea su perfil (`usuario`) |
 | Solicitar | Requiere los campos obligatorios completos (incluida la `fuente`) y confirmar que se tiene derecho a publicar el texto |
 | Límite de solicitudes | Máximo 3 versiones en revisión por usuario; 1 si la cuenta tiene menos de 7 días (configurable) |
 | Duplicados | Al solicitar se busca contenido publicado similar (`pg_trgm` sobre título y texto). Si la similitud supera un umbral, se avisa y el autor elige: usar el existente o justificar la diferencia |
@@ -164,7 +171,7 @@ La aprobación es la misma en ambos casos. **Nada se comparte sin aprobación.**
 | Autorrevisión | Un revisor no puede aprobar su propio contenido. El admin sí puede, y queda registrado (necesario mientras haya un solo administrador) |
 | Rechazo | Requiere un motivo predefinido; el comentario es opcional |
 | Prioridad en la cola | 1) cambios menores a contenido publicado, 2) secuencias y novenas que solo usan contenido aprobado, 3) contenido nuevo, 4) solicitudes marcadas como posible duplicado; dentro de cada grupo, la más antigua primero |
-| Suspensión | Un usuario suspendido no puede iniciar sesión; su contenido publicado se oculta hasta que un admin decida |
+| Suspensión | La API rechaza toda petición de un usuario suspendido (403) aunque su JWT siga vigente, y el panel le muestra el aviso; su contenido publicado se oculta hasta que un admin decida |
 | Reportes | Cualquier visitante reporta contenido publicado; con 3 reportes abiertos, el contenido se oculta hasta que un revisor lo resuelva (umbral configurable) |
 
 ### 5.4 Matriz de permisos
@@ -199,40 +206,20 @@ La matriz se implementa en un único módulo de autorización de la capa de serv
 #### `usuario`
 | Campo | Tipo | Notas |
 |---|---|---|
-| id | uuid (PK) | |
-| email | citext, unique | |
-| password_hash | varchar | argon2 |
+| id | uuid (PK) | el `sub` del JWT: mismo id que el usuario en Supabase Auth (`auth.users`) |
+| email | citext, unique | copia del correo del JWT; se usa para las notificaciones |
 | nombre_visible | varchar | se muestra como autor |
 | rol | enum | `usuario` (default), `revisor`, `admin` |
-| estado | enum | `pendiente_verificacion`, `activo`, `suspendido` |
-| email_verificado_at | timestamp, nullable | |
+| estado | enum | `activo`, `suspendido` |
 | terminos_aceptados_at | timestamp | versión de términos aceptada en `terminos_version` |
 | terminos_version | varchar | |
 | suspendido_motivo | text, nullable | |
 | created_at / updated_at | timestamp | |
 
-#### `token_usuario`
-Tokens de un solo uso para verificar el correo y recuperar la contraseña.
+`usuario` es el perfil de la aplicación, no la cuenta. Contraseñas, verificación de correo, recuperación, identidades de Google y sesiones viven en Supabase Auth; por eso no hay `password_hash`, `token_usuario` ni `sesion`.
 
-| Campo | Tipo | Notas |
-|---|---|---|
-| id | uuid (PK) | |
-| usuario_id | FK → usuario.id | |
-| tipo | enum | `verificacion`, `recuperacion` |
-| token_hash | varchar | se guarda solo el hash |
-| expira_at | timestamp | 24 h verificación, 1 h recuperación |
-| usado_at | timestamp, nullable | |
-
-#### `sesion`
-Refresh tokens con rotación; permite cerrar sesión en todos los dispositivos.
-
-| Campo | Tipo | Notas |
-|---|---|---|
-| id | uuid (PK) | |
-| usuario_id | FK → usuario.id | |
-| refresh_hash | varchar | |
-| expira_at / revocada_at | timestamp | |
-| creada_at / user_agent | timestamp / varchar | |
+- La fila se crea desde FastAPI en el primer ingreso (al aceptar los términos), no con un trigger sobre `auth.users`: así las migraciones de Alembic no dependen del esquema `auth` y funcionan igual en desarrollo y en tests.
+- Alembic es dueño del esquema `public`; el esquema `auth` es de Supabase y no se toca.
 
 ### 6.3 Contenido y versiones
 
@@ -373,9 +360,9 @@ oraciones/
 │   │   ├── db/                # sesión, base declarativa
 │   │   ├── shared/            # paginación, permisos, utilidades
 │   │   └── modules/
-│   │       ├── auth/          # registro, verificación, login, recuperación, sesiones
+│   │       ├── auth/          # validación del JWT de Supabase y usuario actual
 │   │       ├── usuarios/      # perfil, roles, suspensión, borrado de cuenta
-│   │       ├── correo/        # plantillas y envío
+│   │       ├── correo/        # plantillas y envío de notificaciones (aprobado, rechazado)
 │   │       ├── contenido/     # contenido, versiones, eventos
 │   │       ├── tipos/         # recurso_catolico, secuencia, novena (interfaz común)
 │   │       ├── publicacion/   # solicitudes, límites, duplicados, aprobación
@@ -387,7 +374,7 @@ oraciones/
 ├── frontend/
 │   ├── app/
 │   │   ├── (publico)/         # inicio, búsqueda, lectura, novenas, rosarios, /c/[token]
-│   │   ├── (cuenta)/          # ingresar, registro, verificar, recuperar
+│   │   ├── (cuenta)/          # ingresar, registro, recuperar, callback de Supabase Auth, primer ingreso
 │   │   └── (panel)/           # inicio, mis contenidos, editores, revisión, usuarios
 │   ├── components/            # ui/ (base), dominio/ (compuestos)
 │   ├── lib/
@@ -407,10 +394,12 @@ oraciones/
 - `POST /public/contenido/{id}/reportes` — con captcha y límite por IP.
 
 **Cuenta**
-- `POST /auth/registro` (captcha) · `POST /auth/verificar` · `POST /auth/reenviar-verificacion`
-- `POST /auth/login` · `POST /auth/refresh` · `POST /auth/logout` · `POST /auth/logout-todo`
-- `POST /auth/recuperar` · `POST /auth/restablecer`
-- `DELETE /me/cuenta` — borra la cuenta; el contenido publicado se anonimiza o se archiva según la política.
+- Registro, verificación, ingreso (correo o Google), recuperación y cierre de sesión los resuelve Supabase Auth desde Next.js; la API no tiene endpoints `/auth/*`.
+- `GET /me/perfil` — perfil, rol y estado; responde "perfil pendiente" si aún no existe.
+- `POST /me/perfil` — primer ingreso: acepta los términos y fija el nombre visible.
+- `DELETE /me/cuenta` — borra la cuenta en la aplicación y en Supabase Auth; el contenido publicado se anonimiza o se archiva según la política.
+
+Los endpoints `/me` y `/moderacion` reciben el JWT de Supabase en `Authorization: Bearer`.
 
 **Usuario (`/me`)**
 - `GET /me/resumen` — datos del dashboard.
@@ -433,15 +422,17 @@ Convención: errores `{code, message, details}`; versionado en la URL (`/api/v1`
 
 ## 9. Seguridad, privacidad y abuso
 
-- **Contraseñas:** argon2, mínimo 10 caracteres, comprobación contra contraseñas filtradas comunes.
-- **Tokens:** refresh en cookie `httpOnly`, `Secure`, `SameSite=Lax`, con rotación; los tokens de correo se guardan hasheados y son de un solo uso.
-- **Enumeración de cuentas:** registro y recuperación responden igual exista o no el correo.
-- **Límites:** por IP y por cuenta en login, registro, recuperación, reportes y solicitudes.
-- **Captcha** en registro, recuperación y reportes anónimos.
+- **Cuentas:** contraseñas, verificación, recuperación, sesiones e ingreso con Google son de Supabase Auth. La política de contraseñas (mínimo 10 caracteres) y la confirmación de correo obligatoria se fijan en su configuración.
+- **JWT:** FastAPI valida firma (JWKS del proyecto), emisor, audiencia `authenticated` y vencimiento en cada petición; el rol y el estado se leen de `usuario`, nunca del token.
+- **Claves:** la clave de servicio de Supabase (API de administración, para borrar cuentas) vive solo en el backend, en variables de entorno. El frontend usa únicamente la clave publicable.
+- **API de datos de Supabase:** no se usa. Se desactiva o, como mínimo, todas las tablas de `public` llevan RLS activado sin políticas, para que la clave publicable no pueda leer ni escribir datos saltándose FastAPI.
+- **Enumeración de cuentas:** registro y recuperación deben responder igual exista o no el correo; se comprueba contra Supabase Auth en E2.
+- **Límites:** los de Supabase Auth en registro, ingreso y recuperación (configurables); la API limita por IP y por cuenta los reportes y las solicitudes.
+- **Captcha** en registro y recuperación (Supabase Auth lo valida) y en reportes anónimos (lo valida la API).
 - **Autorización** en la capa de servicio con la matriz de 5.4; los endpoints `/me` filtran siempre por `autor_id`.
 - **Contenido:** se trata como texto plano; si se admite formato, Markdown restringido y sanitizado al renderizar.
 - **`solo_enlace`:** token aleatorio de 128 bits, `noindex`, fuera del sitemap, regenerable.
-- **Privacidad (Ley Orgánica de Protección de Datos Personales de Ecuador):** política de privacidad, consentimiento registrado (`terminos_aceptados_at`), borrado de cuenta, datos mínimos (sin teléfono ni dirección), registros sin contraseñas ni tokens.
+- **Privacidad (Ley Orgánica de Protección de Datos Personales de Ecuador):** política de privacidad, consentimiento registrado (`terminos_aceptados_at`), borrado de cuenta, datos mínimos (sin teléfono ni dirección), registros sin contraseñas ni tokens. La política declara a Supabase y a Google como encargados del tratamiento de los datos de cuenta.
 - **Derechos de autor:** el usuario declara en los términos que tiene derecho a publicar lo que sube; el campo `fuente` es obligatorio para solicitar; el motivo de rechazo `derechos_de_autor` y el reporte equivalente permiten retirar contenido.
 - **Correo:** SPF, DKIM y DMARC configurados antes de abrir el registro.
 
@@ -451,12 +442,12 @@ Convención: errores `{code, message, details}`; versionado en la URL (`/api/v1`
 
 Horas para una sola persona con experiencia en el stack. Incluyen pruebas básicas de cada tarea, no el colchón.
 
-**Total MVP (Fase 0 + Fase 1): 202-275 h**, antes del margen. Con un 20-30 % de colchón: **240-360 h**.
+**Total MVP (Fase 0 + Fase 1): 194-264 h**, antes del margen. Con un 20-30 % de colchón: **235-345 h**.
 
 | Fase | Contenido | Horas |
 |---|---|---|
 | 0 | Fundaciones | 8-12 |
-| 1 | MVP (E1-E9) | 194-263 |
+| 1 | MVP (E1-E9) | 186-252 |
 | 2 | Moderación escalable (confianza, revisores comunitarios, métricas de cola) | 16-24 |
 | 3 | Tipos de contenido adicionales | 35-50 |
 | 4 | Multi-idioma | 20-30 |
@@ -480,15 +471,15 @@ Horas para una sola persona con experiencia en el stack. Incluyen pruebas básic
 
 ---
 
-### FASE 1 — MVP (194-263 h)
+### FASE 1 — MVP (186-252 h)
 
-**Epic E1 · Base de datos y migraciones (16-22 h)**
+**Epic E1 · Base de datos y migraciones (15-21 h)**
 
 | ID | Tarea | Horas |
 |---|---|---|
 | E1-T1 | Alembic y sesión async de SQLAlchemy | 2 |
 | E1-T2 | Extensiones `unaccent`, `pg_trgm`, `citext` y función `immutable_unaccent` | 1-2 |
-| E1-T3 | Migración: `usuario`, `token_usuario`, `sesion`, `configuracion` | 3-4 |
+| E1-T3 | Migración: `usuario` (perfil enlazado al usuario de Supabase Auth) y `configuracion`; RLS activado sin políticas en cada tabla | 2-3 |
 | E1-T4 | Migración: `contenido`, `contenido_version` (con índice único parcial), `contenido_evento` | 3-4 |
 | E1-T5 | Migración: `recurso_catolico` con `search_vector` + GIN e índices trigram | 2-3 |
 | E1-T6 | Migración: `secuencia`, `secuencia_item` (orden diferible, repeticiones), `novena`, `dia_novena` | 3-4 |
@@ -496,19 +487,21 @@ Horas para una sola persona con experiencia en el stack. Incluyen pruebas básic
 
 *Nota técnica:* `unaccent` no es inmutable en PostgreSQL; se envuelve en una función propia `IMMUTABLE` (E1-T2) para poder usarla en columnas generadas e índices.
 
-**Epic E2 · Cuentas y autenticación (24-32 h)**
+**Epic E2 · Cuentas y autenticación (15-20 h)**
 
 | ID | Tarea | Horas |
 |---|---|---|
-| E2-T1 | Módulo de correo: proveedor, plantillas (verificación, recuperación, aprobado, rechazado) y envío en segundo plano | 4-5 |
-| E2-T2 | Registro con captcha, aceptación de términos y envío de verificación | 3-4 |
-| E2-T3 | Verificación de correo y reenvío con límite | 2-3 |
-| E2-T4 | Login, refresh rotativo, logout y logout en todos los dispositivos | 4-5 |
-| E2-T5 | Recuperar y restablecer contraseña | 3-4 |
-| E2-T6 | Autorización por rol y estado (`require_role`, bloqueo de suspendidos) | 2-3 |
-| E2-T7 | Rate limiting y respuestas que no revelan si existe la cuenta | 2-3 |
-| E2-T8 | Borrado de cuenta y comando para crear el primer admin | 2 |
-| E2-T9 | Tests de flujos de cuenta y casos de abuso | 2-3 |
+| E2-T1 | Proyecto de Supabase Auth: correo + contraseña y Google, confirmación de correo, SMTP propio, plantillas de verificación y recuperación, captcha, URLs de redirección y límites | 2-3 |
+| E2-T2 | Sesión en Next.js con `@supabase/ssr`: registro, ingreso, callback de Google, recuperar y restablecer, cierre de sesión | 3-4 |
+| E2-T3 | Validación del JWT de Supabase en FastAPI (JWKS, emisor, audiencia) y dependencia de usuario actual | 2-3 |
+| E2-T4 | Primer ingreso: creación del perfil con términos aceptados y nombre visible | 2-3 |
+| E2-T5 | Autorización por rol y estado (`require_role`, bloqueo de suspendidos) | 2-3 |
+| E2-T6 | Borrado de cuenta (también en Supabase Auth, por su API de administración) y comando para crear el primer admin | 2 |
+| E2-T7 | Tests: tokens inválidos o vencidos, roles, suspendidos, primer ingreso y respuesta neutra de registro y recuperación | 2 |
+
+*Nota:* el módulo de correo propio ya no hace falta aquí (Supabase Auth envía verificación y recuperación); se construye en E5-T8, junto a las únicas notificaciones que envía la API.
+
+*Orden:* primero el ingreso con Google, que no necesita SMTP y permite construir y probar todo el panel. El registro con correo + contraseña (y con él el proveedor SMTP, las plantillas y el captcha) se activa al final, antes de abrir el sitio al público.
 
 **Epic E3 · Contenido y versionado (22-30 h)**
 
@@ -533,7 +526,7 @@ Horas para una sola persona con experiencia en el stack. Incluyen pruebas básic
 | E4-T4 | Validación para solicitar: novena completa y referencias aprobadas o incluidas en la solicitud | 3-4 |
 | E4-T5 | Tests de orden, repeticiones y validación de novenas | 3-5 |
 
-**Epic E5 · Publicación y moderación (22-30 h)**
+**Epic E5 · Publicación y moderación (24-32 h)**
 
 | ID | Tarea | Horas |
 |---|---|---|
@@ -544,7 +537,7 @@ Horas para una sola persona con experiencia en el stack. Incluyen pruebas básic
 | E5-T5 | Aprobar y rechazar con motivo; sin autorrevisión; aprobación transaccional y revalidación | 4-5 |
 | E5-T6 | Compartir: visibilidad, token y regeneración | 2-3 |
 | E5-T7 | Reportes con umbral de ocultamiento y resolución | 2-3 |
-| E5-T8 | Notificaciones por correo de aprobación y rechazo | 1-2 |
+| E5-T8 | Módulo de correo (proveedor SMTP, plantillas, envío en segundo plano) y notificaciones de aprobación y rechazo | 3-4 |
 | E5-T9 | Tests de permisos, límites, duplicados y transiciones | 1-1 |
 
 **Epic E6 · Búsqueda y API pública (10-13 h)**
@@ -574,7 +567,7 @@ Horas para una sola persona con experiencia en el stack. Incluyen pruebas básic
 
 | ID | Tarea | Horas |
 |---|---|---|
-| E8-T1 | Pantallas de cuenta: ingresar, registro, verificar, recuperar y restablecer | 6-8 |
+| E8-T1 | Pantallas de cuenta: ingresar y registro (con "Continuar con Google"), "Revisa tu correo", primer ingreso, recuperar y restablecer | 6-8 |
 | E8-T2 | Shell del panel con menú por rol, sesión expirada y "sin permiso" | 3-4 |
 | E8-T3 | Dashboard del usuario con estado vacío y guía de primeros pasos | 3-4 |
 | E8-T4 | Mis contenidos: listado con estados derivados, visibilidad y filtros | 3-4 |
@@ -594,9 +587,9 @@ Horas para una sola persona con experiencia en el stack. Incluyen pruebas básic
 |---|---|---|
 | E9-T1 | E2E de flujos críticos: registro → crear → solicitar → aprobar → compartir; buscar y rezar | 6-8 |
 | E9-T2 | Accesibilidad y rendimiento (Lighthouse, teclado, lector de pantalla) | 3-4 |
-| E9-T3 | Dockerfiles de producción, proxy con HTTPS, secretos | 3-4 |
-| E9-T4 | Correo en producción: dominio, SPF/DKIM/DMARC, prueba de entregabilidad | 2-3 |
-| E9-T5 | Backups con prueba de restauración | 2-3 |
+| E9-T3 | Despliegue de producción del frontend y la API (alojamiento según la sección 12), HTTPS, secretos y proyecto de Supabase de producción | 3-4 |
+| E9-T4 | Correo en producción: dominio, SPF/DKIM/DMARC, SMTP conectado a Supabase Auth y a la API, prueba de entregabilidad | 2-3 |
+| E9-T5 | Backups: los del plan de Supabase más un `pg_dump` externo, con prueba de restauración | 2-3 |
 | E9-T6 | Términos de uso y política de privacidad (redacción; conviene validarlos con un abogado) | 1-2 |
 | E9-T7 | Contenido semilla publicado por el admin | 1-2 |
 
@@ -709,7 +702,7 @@ Horas para una sola persona con experiencia en el stack. Incluyen pruebas básic
 | Nivel | Qué cubre | Herramienta |
 |---|---|---|
 | Unitarias | Versionado, estado derivado, matriz de permisos, límites, duplicados, validación de novenas | pytest, repositorios falsos |
-| Integración | Endpoints con BD real y correo de prueba (Mailpit) | pytest + httpx |
+| Integración | Endpoints con BD real y correo de prueba (Mailpit); la autenticación se prueba con JWT firmados por una clave de test, sin llamar a Supabase | pytest + httpx |
 | Componentes | Formularios, constructor y visores | Vitest + Testing Library |
 | E2E | Registro → publicación → compartir; búsqueda y lectura | Playwright |
 
@@ -719,8 +712,11 @@ Prioridad de cobertura: que nunca se exponga una versión no aprobada, la autori
 
 ## 12. Despliegue y operación
 
-- **MVP:** un servidor con Docker Compose (frontend, backend, Postgres, proxy con HTTPS) y un proveedor de correo externo. Kubernetes sería sobreingeniería ahora.
-- **Backups:** `pg_dump` diario a almacenamiento externo, con una restauración de prueba documentada.
+- **Base de datos y Auth:** un proyecto de Supabase. En producción va en plan de pago: el gratuito pausa los proyectos con poca actividad durante una semana.
+- **Frontend y API (MVP):** opción base, un servidor con Docker Compose (frontend, backend, proxy con HTTPS) y un proveedor de correo externo. Kubernetes sería sobreingeniería ahora.
+- **Alojamiento por decidir en E9:** Cloudflare Pages queda descartado para el frontend, porque con Next.js solo admite export estático y el sitio público usa SSR/ISR. La vía de Cloudflare sería Workers, que exige una prueba de compatibilidad con la versión de Next.js en uso; la API en Python necesitaría además su propio alojamiento.
+- **Desarrollo local:** Postgres 16 y Mailpit de Compose. Cómo se ejecuta Supabase Auth en local (su CLI o un proyecto de desarrollo en la nube) se decide al empezar E2.
+- **Backups:** los del plan de Supabase más un `pg_dump` periódico a almacenamiento externo, con una restauración de prueba documentada.
 - **Observabilidad mínima:** logs estructurados, `/health`, alertas de caída y de rebote de correos; Sentry o equivalente si el presupuesto lo permite.
 - **Migraciones:** en el despliegue, siempre compatibles hacia atrás.
 - **Operación de moderación:** revisar a diario el tamaño de la cola y los reportes abiertos; es la señal para activar la Fase 2.
@@ -732,11 +728,13 @@ Prioridad de cobertura: que nunca se exponga una versión no aprobada, la autori
 | Riesgo | Prob. | Impacto | Mitigación |
 |---|---|---|---|
 | La cola de revisión crece más rápido de lo que se revisa | Media | Alto | Duplicados, límites y prioridad desde el MVP; Fase 2 (confianza y revisores comunitarios); IA como filtro en la Fase 6 |
-| Spam y cuentas falsas | Alta | Medio | Verificación de correo, captcha, límites, suspensión; nada se publica sin revisión |
+| Spam y cuentas falsas | Alta | Medio | Verificación de correo y captcha (Supabase Auth), límites, suspensión; nada se publica sin revisión |
 | Contenido con derechos de autor | Media | Alto | `fuente` obligatoria, declaración en los términos, motivo de rechazo y reporte específicos |
 | Errores doctrinales publicados | Baja | Alto | Revisión humana obligatoria; reportes con ocultamiento automático |
 | Cumplimiento de la LOPDP | Media | Alto | Datos mínimos, consentimiento, borrado de cuenta, política de privacidad validada |
 | Correos que caen en spam | Media | Medio | SPF/DKIM/DMARC, proveedor con buena reputación, monitoreo de rebotes |
+| Dependencia de Supabase (precio, caída o cambio de condiciones) | Baja | Medio | Es Postgres estándar y la API solo depende del JWT: la base se migra con `pg_dump` y el módulo `auth` aísla la validación |
+| Datos expuestos por la API de datos de Supabase | Baja | Alto | API de datos desactivada o RLS sin políticas en todas las tablas; se comprueba en /pentest |
 | Complejidad del versionado | Media | Medio | Un único servicio de publicación y tests dedicados (E3-T8) |
 | Constructor de secuencias más complejo de lo previsto | Media | Medio | Botones subir/bajar primero; arrastrar como mejora |
 | Respuestas incorrectas del chatbot | Media | Alto | Respuestas ancladas en contenido, evaluación humana, opción de desactivar |
